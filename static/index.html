@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PhishGuard — AI Phishing URL Detector</title>
+  <meta name="description" content="Instantly detect phishing and scam URLs using AI-powered logistic regression trained on 549,000+ URLs." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <style>
+    /* ── CSS Variables ───────────────────────────────────────────── */
+    :root {
+      --bg:           #0a0e1a;
+      --bg2:          #0f1526;
+      --surface:      #131929;
+      --surface2:     #1a2235;
+      --border:       rgba(255,255,255,0.07);
+      --border-glow:  rgba(99,179,237,0.35);
+      --text:         #e2e8f0;
+      --text-dim:     #94a3b8;
+      --text-faint:   #4a5568;
+      --accent:       #63b3ed;
+      --accent2:      #7c3aed;
+      --safe:         #10b981;
+      --safe-dim:     rgba(16,185,129,0.15);
+      --danger:       #f87171;
+      --danger-dim:   rgba(248,113,113,0.15);
+      --warn:         #fbbf24;
+      --radius:       16px;
+      --radius-sm:    10px;
+    }
+
+    /* ── Reset & Base ────────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* ── Animated Background ─────────────────────────────────────── */
+    .bg-canvas {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    .bg-blob {
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(120px);
+      opacity: 0.25;
+      animation: drift 20s ease-in-out infinite alternate;
+    }
+    .blob1 { width: 700px; height: 700px; background: #1e3a8a; top: -200px; left: -200px; animation-duration: 24s; }
+    .blob2 { width: 500px; height: 500px; background: #4c1d95; bottom: -100px; right: -100px; animation-duration: 18s; animation-delay: -6s; }
+    .blob3 { width: 400px; height: 400px; background: #0f4c75; top: 40%; left: 40%; animation-duration: 22s; animation-delay: -10s; }
+
+    @keyframes drift {
+      0%   { transform: translate(0, 0) scale(1); }
+      100% { transform: translate(60px, 40px) scale(1.08); }
+    }
+
+    /* ── Layout ──────────────────────────────────────────────────── */
+    .wrapper {
+      position: relative;
+      z-index: 1;
+      max-width: 800px;
+      margin: 0 auto;
+      padding: 60px 24px 80px;
+    }
+
+    /* ── Header ──────────────────────────────────────────────────── */
+    .header {
+      text-align: center;
+      margin-bottom: 52px;
+    }
+    .shield-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 80px; height: 80px;
+      background: linear-gradient(135deg, #1d4ed8, #7c3aed);
+      border-radius: 22px;
+      margin-bottom: 24px;
+      box-shadow: 0 0 40px rgba(99,102,241,0.4);
+      animation: pulse-glow 3s ease-in-out infinite;
+    }
+    @keyframes pulse-glow {
+      0%, 100% { box-shadow: 0 0 40px rgba(99,102,241,0.4); }
+      50%       { box-shadow: 0 0 70px rgba(99,102,241,0.7); }
+    }
+    .shield-icon svg { width: 40px; height: 40px; fill: white; }
+
+    .header h1 {
+      font-size: clamp(2rem, 5vw, 3rem);
+      font-weight: 800;
+      background: linear-gradient(135deg, #93c5fd, #c4b5fd, #93c5fd);
+      background-size: 200% auto;
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      animation: shimmer 4s linear infinite;
+      line-height: 1.1;
+    }
+    @keyframes shimmer {
+      0%   { background-position: 0% center; }
+      100% { background-position: 200% center; }
+    }
+    .header p {
+      margin-top: 12px;
+      color: var(--text-dim);
+      font-size: 1.05rem;
+      font-weight: 400;
+    }
+    .badge-row {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+      margin-top: 20px;
+      flex-wrap: wrap;
+    }
+    .badge {
+      font-size: 0.72rem;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      padding: 5px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--text-dim);
+      background: var(--surface);
+    }
+
+    /* ── Card ────────────────────────────────────────────────────── */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 36px;
+      box-shadow: 0 25px 60px rgba(0,0,0,0.5);
+      backdrop-filter: blur(12px);
+      transition: border-color 0.3s;
+    }
+    .card:focus-within { border-color: var(--border-glow); }
+
+    /* ── URL Input ───────────────────────────────────────────────── */
+    .input-label {
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--text-dim);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      margin-bottom: 10px;
+      display: block;
+    }
+    .input-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    #url-input {
+      flex: 1;
+      background: var(--bg);
+      border: 1.5px solid var(--border);
+      color: var(--text);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.9rem;
+      padding: 16px 20px;
+      border-radius: var(--radius-sm);
+      outline: none;
+      transition: border-color 0.25s, box-shadow 0.25s;
+    }
+    #url-input::placeholder { color: var(--text-faint); }
+    #url-input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 4px rgba(99,179,237,0.12);
+    }
+
+    /* ── Button ──────────────────────────────────────────────────── */
+    #check-btn {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 16px 28px;
+      border-radius: var(--radius-sm);
+      border: none;
+      cursor: pointer;
+      font-family: 'Inter', sans-serif;
+      font-size: 0.93rem;
+      font-weight: 700;
+      background: linear-gradient(135deg, #2563eb, #7c3aed);
+      color: white;
+      white-space: nowrap;
+      transition: transform 0.15s, box-shadow 0.25s, opacity 0.2s;
+      box-shadow: 0 4px 20px rgba(99,102,241,0.4);
+      position: relative;
+      overflow: hidden;
+    }
+    #check-btn::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: rgba(255,255,255,0.1);
+      opacity: 0;
+      transition: opacity 0.2s;
+    }
+    #check-btn:hover:not(:disabled)::after { opacity: 1; }
+    #check-btn:hover:not(:disabled) {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 30px rgba(99,102,241,0.55);
+    }
+    #check-btn:active:not(:disabled) { transform: translateY(0); }
+    #check-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+
+    /* ── Examples ────────────────────────────────────────────────── */
+    .examples {
+      margin-top: 16px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .examples-label {
+      font-size: 0.75rem;
+      color: var(--text-faint);
+      font-weight: 500;
+    }
+    .example-chip {
+      font-size: 0.75rem;
+      font-family: 'JetBrains Mono', monospace;
+      padding: 4px 10px;
+      border-radius: 6px;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text-dim);
+      cursor: pointer;
+      transition: background 0.2s, color 0.2s;
+    }
+    .example-chip:hover { background: var(--surface2); color: var(--accent); border-color: var(--accent); }
+
+    /* ── Result Panel ────────────────────────────────────────────── */
+    #result-panel {
+      margin-top: 28px;
+      display: none;
+      animation: fade-up 0.45s cubic-bezier(0.2, 0.9, 0.4, 1) forwards;
+    }
+    @keyframes fade-up {
+      from { opacity: 0; transform: translateY(20px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    /* ── Verdict Banner ──────────────────────────────────────────── */
+    .verdict-banner {
+      border-radius: var(--radius-sm);
+      padding: 24px 28px;
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      margin-bottom: 20px;
+    }
+    .verdict-banner.safe {
+      background: var(--safe-dim);
+      border: 1.5px solid rgba(16,185,129,0.35);
+    }
+    .verdict-banner.danger {
+      background: var(--danger-dim);
+      border: 1.5px solid rgba(248,113,113,0.35);
+    }
+    .verdict-icon {
+      width: 54px; height: 54px;
+      border-radius: 14px;
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0;
+      font-size: 1.8rem;
+    }
+    .safe .verdict-icon   { background: rgba(16,185,129,0.2); }
+    .danger .verdict-icon { background: rgba(248,113,113,0.2); }
+    .verdict-title {
+      font-size: 1.4rem;
+      font-weight: 800;
+      line-height: 1;
+    }
+    .safe   .verdict-title { color: var(--safe); }
+    .danger .verdict-title { color: var(--danger); }
+    .verdict-sub {
+      font-size: 0.85rem;
+      color: var(--text-dim);
+      margin-top: 6px;
+    }
+
+    /* ── Confidence Bar ──────────────────────────────────────────── */
+    .confidence-block {
+      background: var(--bg2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 20px 24px;
+      margin-bottom: 16px;
+    }
+    .conf-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .conf-label {
+      font-size: 0.78rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-dim);
+    }
+    .conf-value {
+      font-size: 1.4rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+    }
+    .conf-bar-track {
+      height: 10px;
+      background: var(--surface2);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .conf-bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 1s cubic-bezier(0.4,0,0.2,1);
+      width: 0%;
+    }
+    .safe-fill   { background: linear-gradient(90deg, #059669, #10b981); }
+    .danger-fill { background: linear-gradient(90deg, #dc2626, #f87171); }
+
+    /* ── Probability Split ───────────────────────────────────────── */
+    .prob-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .prob-card {
+      background: var(--bg2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 16px 20px;
+      text-align: center;
+    }
+    .prob-card-label { font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-faint); }
+    .prob-card-val   { font-size: 1.6rem; font-weight: 800; margin-top: 6px; }
+    .prob-card.safe-card   .prob-card-val { color: var(--safe); }
+    .prob-card.danger-card .prob-card-val { color: var(--danger); }
+
+    /* ── Features Grid ───────────────────────────────────────────── */
+    .features-title {
+      font-size: 0.78rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-dim);
+      margin-bottom: 12px;
+    }
+    .features-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+      gap: 10px;
+    }
+    .feat-item {
+      background: var(--bg2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 12px 16px;
+    }
+    .feat-key {
+      font-size: 0.7rem;
+      color: var(--text-faint);
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .feat-val {
+      font-size: 0.95rem;
+      font-weight: 700;
+      margin-top: 4px;
+      font-family: 'JetBrains Mono', monospace;
+      color: var(--text);
+    }
+    .feat-val.highlight-red  { color: var(--danger); }
+    .feat-val.highlight-green { color: var(--safe); }
+
+    /* ── URL display ─────────────────────────────────────────────── */
+    .url-display {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.78rem;
+      color: var(--text-dim);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 16px;
+      margin-bottom: 20px;
+      word-break: break-all;
+      line-height: 1.6;
+    }
+
+    /* ── Loader ──────────────────────────────────────────────────── */
+    .spinner {
+      display: inline-block;
+      width: 18px; height: 18px;
+      border: 2.5px solid rgba(255,255,255,0.3);
+      border-top-color: white;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── Error ───────────────────────────────────────────────────── */
+    .error-box {
+      background: rgba(248,113,113,0.1);
+      border: 1px solid rgba(248,113,113,0.3);
+      border-radius: var(--radius-sm);
+      padding: 16px 20px;
+      color: var(--danger);
+      font-size: 0.88rem;
+      margin-top: 20px;
+      display: none;
+      animation: fade-up 0.3s ease forwards;
+    }
+
+    /* ── Stats strip ─────────────────────────────────────────────── */
+    .stats-strip {
+      display: flex;
+      gap: 20px;
+      justify-content: center;
+      margin-top: 40px;
+      flex-wrap: wrap;
+    }
+    .stat-item {
+      text-align: center;
+    }
+    .stat-val {
+      font-size: 1.6rem;
+      font-weight: 800;
+      background: linear-gradient(135deg, #93c5fd, #c4b5fd);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+    .stat-label { font-size: 0.75rem; color: var(--text-faint); margin-top: 2px; }
+
+    /* ── Footer ──────────────────────────────────────────────────── */
+    footer {
+      text-align: center;
+      margin-top: 60px;
+      color: var(--text-faint);
+      font-size: 0.78rem;
+    }
+    footer a { color: var(--text-dim); text-decoration: none; }
+
+    /* ── Responsive ──────────────────────────────────────────────── */
+    @media (max-width: 560px) {
+      .input-wrap { flex-direction: column; align-items: stretch; }
+      #check-btn  { justify-content: center; }
+      .prob-row   { grid-template-columns: 1fr; }
+      .card       { padding: 24px 18px; }
+    }
+  </style>
+</head>
+<body>
+  <!-- Animated background -->
+  <div class="bg-canvas">
+    <div class="bg-blob blob1"></div>
+    <div class="bg-blob blob2"></div>
+    <div class="bg-blob blob3"></div>
+  </div>
+
+  <div class="wrapper">
+    <!-- Header -->
+    <header class="header">
+      <div class="shield-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+          <path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm-2 16l-4-4 1.41-1.41L10 14.17l6.59-6.59L18 9l-8 8z"/>
+        </svg>
+      </div>
+      <h1>PhishGuard AI</h1>
+      <p>Paste any URL below — our AI model will tell you if it's safe or a scam</p>
+      <div class="badge-row">
+        <span class="badge">Logistic Regression</span>
+        <span class="badge">TF-IDF · Char N-grams</span>
+        <span class="badge">549K URLs trained</span>
+      </div>
+    </header>
+
+    <!-- Main checker card -->
+    <main>
+      <div class="card" role="main">
+        <label class="input-label" for="url-input">🔗 Enter URL to Analyse</label>
+        <div class="input-wrap">
+          <input
+            id="url-input"
+            type="text"
+            placeholder="https://example.com/login?redirect=..."
+            autocomplete="off"
+            autocorrect="off"
+            spellcheck="false"
+            aria-label="URL to check"
+          />
+          <button id="check-btn" onclick="checkURL()" aria-label="Check URL">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M11 2a9 9 0 1 0 0 18A9 9 0 0 0 11 2zm0 16a7 7 0 1 1 0-14 7 7 0 0 1 0 14zm6.71 1.29-2.82-2.82A8.94 8.94 0 0 1 11 18a9 9 0 0 1-9-9 9 9 0 0 1 9-9 9 9 0 0 1 9 9 8.94 8.94 0 0 1-2.53 6.18l2.82 2.82-1.58 1.58z"/></svg>
+            Analyse URL
+          </button>
+        </div>
+
+        <!-- Example URLs -->
+        <div class="examples">
+          <span class="examples-label">Try:</span>
+          <span class="example-chip" onclick="fillExample('https://www.google.com')">google.com</span>
+          <span class="example-chip" onclick="fillExample('https://github.com/openai/openai-python')">github.com</span>
+          <span class="example-chip" onclick="fillExample('http://paypa1-secure.login-update.com/verify')">paypal scam</span>
+          <span class="example-chip" onclick="fillExample('http://192.168.1.1/cgi-bin/login?redirect=bank.com')">IP redirect</span>
+        </div>
+
+        <!-- Error box -->
+        <div id="error-box" class="error-box" role="alert"></div>
+
+        <!-- Result Panel -->
+        <div id="result-panel" role="region" aria-label="Analysis results">
+          <!-- Verdict -->
+          <div id="verdict-banner" class="verdict-banner">
+            <div class="verdict-icon" id="verdict-icon"></div>
+            <div>
+              <div class="verdict-title" id="verdict-title"></div>
+              <div class="verdict-sub" id="verdict-sub"></div>
+            </div>
+          </div>
+
+          <!-- Analysed URL -->
+          <div class="url-display" id="url-display"></div>
+
+          <!-- Confidence bar -->
+          <div class="confidence-block">
+            <div class="conf-header">
+              <span class="conf-label">Model Confidence</span>
+              <span class="conf-value" id="conf-value">—</span>
+            </div>
+            <div class="conf-bar-track">
+              <div class="conf-bar-fill" id="conf-bar"></div>
+            </div>
+          </div>
+
+          <!-- Probabilities -->
+          <div class="prob-row">
+            <div class="prob-card safe-card">
+              <div class="prob-card-label">✅ Safe Probability</div>
+              <div class="prob-card-val" id="prob-safe">—</div>
+            </div>
+            <div class="prob-card danger-card">
+              <div class="prob-card-label">🚨 Phishing Probability</div>
+              <div class="prob-card-val" id="prob-phishing">—</div>
+            </div>
+          </div>
+
+          <!-- URL Feature breakdown -->
+          <div class="features-title">URL Feature Analysis</div>
+          <div class="features-grid" id="features-grid"></div>
+        </div>
+      </div>
+
+      <!-- Stats strip -->
+      <div class="stats-strip">
+        <div class="stat-item">
+          <div class="stat-val">549K+</div>
+          <div class="stat-label">Training URLs</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-val">97%+</div>
+          <div class="stat-label">Model Accuracy</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-val">&lt; 50ms</div>
+          <div class="stat-label">Response Time</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-val">100K</div>
+          <div class="stat-label">TF-IDF Features</div>
+        </div>
+      </div>
+    </main>
+
+    <footer>
+      <p>PhishGuard AI · Logistic Regression on <a href="#">phishing_site_urls.csv</a> · Built with Flask &amp; scikit-learn</p>
+    </footer>
+  </div>
+
+  <script>
+    const urlInput  = document.getElementById('url-input');
+    const checkBtn  = document.getElementById('check-btn');
+    const errorBox  = document.getElementById('error-box');
+    const resultPnl = document.getElementById('result-panel');
+
+    // Allow pressing Enter to submit
+    urlInput.addEventListener('keydown', e => {
+      if (e.key === 'Enter') checkURL();
+    });
+
+    function fillExample(url) {
+      urlInput.value = url;
+      urlInput.focus();
+    }
+
+    function showError(msg) {
+      errorBox.textContent = '⚠️ ' + msg;
+      errorBox.style.display = 'block';
+      resultPnl.style.display = 'none';
+    }
+
+    function hideError() {
+      errorBox.style.display = 'none';
+    }
+
+    async function checkURL() {
+      const url = urlInput.value.trim();
+      if (!url) { showError('Please enter a URL to check.'); return; }
+
+      hideError();
+      resultPnl.style.display = 'none';
+
+      // Loader state
+      checkBtn.disabled = true;
+      checkBtn.innerHTML = '<span class="spinner"></span> Analysing…';
+
+      try {
+        const res  = await fetch('/predict', {
+          method:  'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body:    JSON.stringify({ url }),
+        });
+        const data = await res.json();
+
+        if (!res.ok || data.error) {
+          showError(data.error || 'Server error. Please try again.');
+          return;
+        }
+
+        renderResult(data);
+
+      } catch (err) {
+        showError('Could not reach the server. Is the Flask app running?');
+      } finally {
+        checkBtn.disabled = false;
+        checkBtn.innerHTML = `
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M11 2a9 9 0 1 0 0 18A9 9 0 0 0 11 2zm0 16a7 7 0 1 1 0-14 7 7 0 0 1 0 14zm6.71 1.29-2.82-2.82A8.94 8.94 0 0 1 11 18a9 9 0 0 1-9-9 9 9 0 0 1 9-9 9 9 0 0 1 9 9 8.94 8.94 0 0 1-2.53 6.18l2.82 2.82-1.58 1.58z"/></svg>
+          Analyse URL`;
+      }
+    }
+
+    function renderResult(data) {
+      const isPhishing = data.prediction === 'phishing';
+
+      // Verdict banner
+      const banner = document.getElementById('verdict-banner');
+      banner.className = 'verdict-banner ' + (isPhishing ? 'danger' : 'safe');
+
+      document.getElementById('verdict-icon').textContent = isPhishing ? '🚨' : '✅';
+      document.getElementById('verdict-title').textContent =
+        isPhishing ? 'PHISHING / SCAM DETECTED' : 'URL APPEARS SAFE';
+      document.getElementById('verdict-sub').textContent =
+        isPhishing
+          ? 'This URL shows characteristics associated with phishing or scam sites. Avoid visiting it.'
+          : 'This URL does not appear to be a phishing site based on our model analysis.';
+
+      // Analysed URL
+      document.getElementById('url-display').textContent = data.url;
+
+      // Confidence bar
+      document.getElementById('conf-value').textContent = data.confidence.toFixed(1) + '%';
+      document.getElementById('conf-value').style.color = isPhishing ? 'var(--danger)' : 'var(--safe)';
+      const bar = document.getElementById('conf-bar');
+      bar.className = 'conf-bar-fill ' + (isPhishing ? 'danger-fill' : 'safe-fill');
+      setTimeout(() => { bar.style.width = data.confidence + '%'; }, 80);
+
+      // Probabilities
+      document.getElementById('prob-safe').textContent     = data.prob_safe.toFixed(1) + '%';
+      document.getElementById('prob-phishing').textContent = data.prob_phishing.toFixed(1) + '%';
+
+      // Features grid
+      const feats = data.features;
+      const grid  = document.getElementById('features-grid');
+      grid.innerHTML = '';
+
+      const featureMap = [
+        { key: 'domain',      label: 'Domain',        fmt: v => v || '—',            flag: null },
+        { key: 'url_length',  label: 'URL Length',     fmt: v => v + ' chars',        flag: v => v > 75 ? 'red' : 'green' },
+        { key: 'num_dots',    label: 'Dot Count',      fmt: v => v,                   flag: v => v > 5  ? 'red' : null },
+        { key: 'num_hyphens', label: 'Hyphens',        fmt: v => v,                   flag: v => v > 3  ? 'red' : null },
+        { key: 'num_slashes', label: 'Slashes',        fmt: v => v,                   flag: v => v > 6  ? 'red' : null },
+        { key: 'num_digits',  label: 'Digits in URL',  fmt: v => v,                   flag: v => v > 10 ? 'red' : null },
+        { key: 'num_at',      label: '@ Symbol',       fmt: v => v ? 'Yes ⚠️' : 'No', flag: v => v ? 'red' : 'green' },
+        { key: 'has_ip',      label: 'IP Address',     fmt: v => v ? 'Yes ⚠️' : 'No', flag: v => v ? 'red' : 'green' },
+        { key: 'has_https',   label: 'HTTPS',          fmt: v => v ? 'Yes ✓' : 'No ⚠️', flag: v => v ? 'green' : 'red' },
+        { key: 'num_query',   label: 'Query Params',   fmt: v => v,                   flag: v => v > 3  ? 'red' : null },
+      ];
+
+      featureMap.forEach(({ key, label, fmt, flag }) => {
+        const val   = feats[key];
+        const color = flag ? flag(val) : null;
+        const el = document.createElement('div');
+        el.className = 'feat-item';
+        el.innerHTML = `
+          <div class="feat-key">${label}</div>
+          <div class="feat-val${color ? ' highlight-' + color : ''}">${fmt(val)}</div>
+        `;
+        grid.appendChild(el);
+      });
+
+      // Show result
+      resultPnl.style.display = 'block';
+      resultPnl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  </script>
+</body>
+</html>
